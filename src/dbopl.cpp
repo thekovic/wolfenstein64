@@ -60,11 +60,6 @@ struct Chip;
 struct Operator;
 struct Channel;
 
-#if (DBOPL_WAVE == WAVE_HANDLER)
-typedef Bits ( *WaveHandler) ( Bitu i, Bitu volume );
-#endif
-
-typedef Bits ( DBOPL::Operator::*VolumeHandler) ( );
 typedef Channel* ( DBOPL::Channel::*SynthHandler) ( Chip* chip, uint32_t samples, int32_t* output );
 
 //Different synth modes that can generate blocks of data
@@ -99,10 +94,8 @@ public:
 		ATTACK,
 	} State;
 
-	VolumeHandler volHandler;
-
 #if (DBOPL_WAVE == WAVE_HANDLER)
-	WaveHandler waveHandler;	//Routine that generate a wave
+	uint8_t waveForm;			//Selected wave form, picks the wave routine
 #else
 	int16_t* waveBase;
 	uint32_t waveMask;
@@ -161,6 +154,7 @@ public:
 
 	template< State state>
 	Bits TemplateVolume( );
+	Bits Volume( );
 
 	int32_t RateForward( uint32_t add );
 	Bitu ForwardWave();
@@ -241,6 +235,12 @@ struct Chip {
 	//Mask for allowed wave forms
 	uint8_t waveFormMask = 0;
 
+	//Sum of the channels for one LFO step: at most 256 samples at rates up to
+	//OPLRATE (above it a step is generated in pieces of 256).
+	//Kept next to the channels and tables (not on the stack), so in the direct
+	//mapped data cache it cannot evict them on every sample
+	int32_t mix[ 256 ];
+
 	//Return the maximum amount of samples before and LFO change
 	uint32_t ForwardLFO( uint32_t samples );
 	uint32_t ForwardNoise();
@@ -250,7 +250,7 @@ struct Chip {
 
 	uint32_t WriteAddr( uint32_t port, uint8_t val );
 
-	void GenerateBlock2( Bitu total, int32_t* output );
+	void GenerateBlock2( Bitu total, int16_t* output );
 
 	//Update the synth handlers in all channels
 	void UpdateSynths();
@@ -263,7 +263,7 @@ struct Chip {
 
 }		//Namespace
 
-#define INLINE inline
+#define INLINE inline __attribute__((always_inline))
 #define GCC_UNLIKELY(x) x
 
 #include <math.h>
@@ -443,7 +443,7 @@ static void EnvelopeSelect( uint8_t val, uint8_t& index, uint8_t& shift ) {
 /*
 	Generate the different waveforms out of the sine/exponential table using handlers
 */
-static /*inline*/ Bits MakeVolume( Bitu wave, Bitu volume ) {
+static INLINE Bits MakeVolume( Bitu wave, Bitu volume ) {
 	Bitu total = wave + volume;
 	Bitu index = total & 0xff;
 	Bitu sig = ExpTable[ index ];
@@ -457,26 +457,26 @@ static /*inline*/ Bits MakeVolume( Bitu wave, Bitu volume ) {
 	return (sig >> exp);
 };
 
-static Bits WaveForm0( Bitu i, Bitu volume ) {
+static INLINE Bits WaveForm0( Bitu i, Bitu volume ) {
 	Bits neg = 0 - (( i >> 9) & 1);//Create ~0 or 0
 	Bitu wave = SinTable[i & 511];
 	return (MakeVolume( wave, volume ) ^ neg) - neg;
 }
-static Bits WaveForm1( Bitu i, Bitu volume ) {
+static INLINE Bits WaveForm1( Bitu i, Bitu volume ) {
 	uint32_t wave = SinTable[i & 511];
 	wave |= ( ( (i ^ 512 ) & 512) - 1) >> ( 32 - 12 );
 	return MakeVolume( wave, volume );
 }
-static Bits WaveForm2( Bitu i, Bitu volume ) {
+static INLINE Bits WaveForm2( Bitu i, Bitu volume ) {
 	Bitu wave = SinTable[i & 511];
 	return MakeVolume( wave, volume );
 }
-static Bits WaveForm3( Bitu i, Bitu volume ) {
+static INLINE Bits WaveForm3( Bitu i, Bitu volume ) {
 	Bitu wave = SinTable[i & 255];
 	wave |= ( ( (i ^ 256 ) & 256) - 1) >> ( 32 - 12 );
 	return MakeVolume( wave, volume );
 }
-static Bits WaveForm4( Bitu i, Bitu volume ) {
+static INLINE Bits WaveForm4( Bitu i, Bitu volume ) {
 	//Twice as fast
 	i <<= 1;
 	Bits neg = 0 - (( i >> 9) & 1);//Create ~0 or 0
@@ -484,18 +484,18 @@ static Bits WaveForm4( Bitu i, Bitu volume ) {
 	wave |= ( ( (i ^ 512 ) & 512) - 1) >> ( 32 - 12 );
 	return (MakeVolume( wave, volume ) ^ neg) - neg;
 }
-static Bits WaveForm5( Bitu i, Bitu volume ) {
+static INLINE Bits WaveForm5( Bitu i, Bitu volume ) {
 	//Twice as fast
 	i <<= 1;
 	Bitu wave = SinTable[i & 511];
 	wave |= ( ( (i ^ 512 ) & 512) - 1) >> ( 32 - 12 );
 	return MakeVolume( wave, volume );
 }
-static Bits WaveForm6( Bitu i, Bitu volume ) {
+static INLINE Bits WaveForm6( Bitu i, Bitu volume ) {
 	Bits neg = 0 - (( i >> 9) & 1);//Create ~0 or 0
 	return (MakeVolume( 0, volume ) ^ neg) - neg;
 }
-static Bits WaveForm7( Bitu i, Bitu volume ) {
+static INLINE Bits WaveForm7( Bitu i, Bitu volume ) {
 	//Negative is reversed here
 	Bits neg = (( i >> 9) & 1) - 1;
 	Bitu wave = (i << 3);
@@ -504,10 +504,20 @@ static Bits WaveForm7( Bitu i, Bitu volume ) {
 	return (MakeVolume( wave, volume ) ^ neg) - neg;
 }
 
-static const WaveHandler WaveHandlerTable[8] = {
-	WaveForm0, WaveForm1, WaveForm2, WaveForm3,
-	WaveForm4, WaveForm5, WaveForm6, WaveForm7
-};
+//A switch instead of a table of routines: the wave code is inlined into the
+//sample loop, without a call per operator and sample
+static INLINE Bits WaveFormSample( uint8_t form, Bitu i, Bitu volume ) {
+	switch ( form ) {
+	case 0: return WaveForm0( i, volume );
+	case 1: return WaveForm1( i, volume );
+	case 2: return WaveForm2( i, volume );
+	case 3: return WaveForm3( i, volume );
+	case 4: return WaveForm4( i, volume );
+	case 5: return WaveForm5( i, volume );
+	case 6: return WaveForm6( i, volume );
+	default: return WaveForm7( i, volume );
+	}
+}
 
 #endif
 
@@ -603,7 +613,7 @@ void Operator::UpdateRates( const Chip* chip ) {
 	UpdateRelease( chip );
 }
 
-/*INLINE*/ int32_t Operator::RateForward( uint32_t add ) {
+INLINE int32_t Operator::RateForward( uint32_t add ) {
 	rateIndex += add;
 	int32_t ret = (int32_t)(rateIndex >> RATE_SH);
 	rateIndex = rateIndex & RATE_MASK;
@@ -611,7 +621,7 @@ void Operator::UpdateRates( const Chip* chip ) {
 }
 
 template< Operator::State yes>
-Bits Operator::TemplateVolume(  ) {
+INLINE Bits Operator::TemplateVolume(  ) {
 	int32_t vol = volume;
 	int32_t change;
 	switch ( yes ) {
@@ -662,20 +672,23 @@ Bits Operator::TemplateVolume(  ) {
 	return vol;
 }
 
-static const VolumeHandler VolumeHandlerTable[5] = {
-	&Operator::TemplateVolume< Operator::OFF >,
-	&Operator::TemplateVolume< Operator::RELEASE >,
-	&Operator::TemplateVolume< Operator::SUSTAIN >,
-	&Operator::TemplateVolume< Operator::DECAY >,
-	&Operator::TemplateVolume< Operator::ATTACK >
-};
+//Envelope step for the current state, inlined into the sample loop
+INLINE Bits Operator::Volume( ) {
+	switch ( state ) {
+	case ATTACK: return TemplateVolume< ATTACK >();
+	case DECAY: return TemplateVolume< DECAY >();
+	case SUSTAIN: return TemplateVolume< SUSTAIN >();
+	case RELEASE: return TemplateVolume< RELEASE >();
+	default: return TemplateVolume< OFF >();
+	}
+}
 
-/*INLINE*/ Bitu Operator::ForwardVolume() {
-	return (Bitu)(currentLevel + (this->*volHandler)());
+INLINE Bitu Operator::ForwardVolume() {
+	return (Bitu)(currentLevel + Volume());
 }
 
 
-/*INLINE*/ Bitu Operator::ForwardWave() {
+INLINE Bitu Operator::ForwardWave() {
 	waveIndex += waveCurrent;
 	return waveIndex >> WAVE_SH;
 }
@@ -741,23 +754,22 @@ void Operator::WriteE0( const Chip* chip, uint8_t val ) {
 	if ( !(regE0 ^ val) )
 		return;
 	//in opl3 mode you can always selet 7 waveforms regardless of waveformselect
-	const uint8_t waveForm = val & ( 0x3 & chip->waveFormMask );
+	const uint8_t form = val & ( 0x3 & chip->waveFormMask );
 	regE0 = val;
 #if ( DBOPL_WAVE == WAVE_HANDLER )
-	waveHandler = WaveHandlerTable[ waveForm ];
+	waveForm = form;
 #else
-	waveBase = WaveTable + WaveBaseTable[ waveForm ];
-	waveStart = (Bitu)WaveStartTable[ waveForm ] << WAVE_SH;
-	waveMask = WaveMaskTable[ waveForm ];
+	waveBase = WaveTable + WaveBaseTable[ form ];
+	waveStart = (Bitu)WaveStartTable[ form ] << WAVE_SH;
+	waveMask = WaveMaskTable[ form ];
 #endif
 }
 
-/*INLINE*/ void Operator::SetState( uint8_t s ) {
+INLINE void Operator::SetState( uint8_t s ) {
 	state = s;
-	volHandler = VolumeHandlerTable[ s ];
 }
 
-/*INLINE*/ bool Operator::Silent() const {
+INLINE bool Operator::Silent() const {
 	if ( !ENV_SILENT( totalLevel + volume ) )
 		return false;
 	if ( !(rateZero & ( 1 << state ) ) )
@@ -765,7 +777,7 @@ void Operator::WriteE0( const Chip* chip, uint8_t val ) {
 	return true;
 }
 
-/*INLINE*/ void Operator::Prepare( const Chip* chip )  {
+INLINE void Operator::Prepare( const Chip* chip )  {
 	currentLevel = (uint32_t)(totalLevel + (int32_t)(chip->tremoloValue & tremoloMask));
 	waveCurrent = waveAdd;
 	if ( vibStrength >> chip->vibratoShift ) {
@@ -801,9 +813,9 @@ void Operator::KeyOff( uint8_t mask ) {
 	}
 }
 
-/*INLINE*/ Bits Operator::GetWave( Bitu index, Bitu vol ) {
+INLINE Bits Operator::GetWave( Bitu index, Bitu vol ) {
 #if ( DBOPL_WAVE == WAVE_HANDLER )
-	return waveHandler( index, vol << ( 3 - ENV_EXTRA ) );
+	return WaveFormSample( waveForm, index, vol << ( 3 - ENV_EXTRA ) );
 #elif ( DBOPL_WAVE == WAVE_TABLEMUL )
 	return (waveBase[ index & waveMask ] * MulTable[ vol >> ENV_EXTRA ]) >> MUL_SH;
 #elif ( DBOPL_WAVE == WAVE_TABLELOG )
@@ -818,7 +830,7 @@ void Operator::KeyOff( uint8_t mask ) {
 #endif
 }
 
-Bits /*INLINE*/ Operator::GetSample( Bits modulation ) {
+Bits INLINE Operator::GetSample( Bits modulation ) {
 	Bitu vol = ForwardVolume();
 	if ( ENV_SILENT( vol ) ) {
 		//Simply forward the wave
@@ -844,7 +856,9 @@ Operator::Operator() {
 	reg60 = 0;
 	reg80 = 0;
 	regE0 = 0;
-#if DBOPL_WAVE > WAVE_HANDLER
+#if DBOPL_WAVE == WAVE_HANDLER
+    waveForm = 0;
+#else
     waveBase = 0;
     waveMask = 0;
     waveStart = 0;
@@ -1024,6 +1038,120 @@ template< bool opl3Mode>
 }
 
 template<SynthMode mode>
+static INLINE void RunBlock( Operator& op0, Operator& op1, int32_t& old0, int32_t& old1, uint8_t fb, uint32_t samples, int32_t* output ) {
+	for ( Bitu i = 0; i < samples; i++ ) {
+		//Do unsigned shift so we can shift out all bits but still stay in 10 bit range otherwise
+		int32_t mod = (int32_t)((uint32_t)((old0 + old1)) >> fb);
+		old0 = old1;
+		old1 = (int32_t)op0.GetSample( mod );
+		int32_t sample;
+		if ( mode == sm2AM ) {
+			sample = (int32_t)(old0 + op1.GetSample( 0 ));
+		} else {
+			sample = (int32_t)op1.GetSample( old0 );
+		}
+		output[ i ] += sample;
+	}
+}
+
+#if ( DBOPL_WAVE == WAVE_HANDLER )
+/*
+	FM channel with both operators on wave form 0, the only case Wolf's music
+	uses. The same envelope and wave steps as TemplateVolume and GetSample, but
+	the state the loop changes lives in locals (registers) for the whole block;
+	the rates are read from the operator only in the state that needs them.
+*/
+struct SineOp {
+	uint32_t waveIndex, waveCurrent, currentLevel, rateIndex;
+	int32_t volume;
+	uint8_t state;
+
+	INLINE explicit SineOp( const Operator& op ) :
+		waveIndex( op.waveIndex ), waveCurrent( op.waveCurrent ), currentLevel( op.currentLevel ),
+		rateIndex( op.rateIndex ), volume( op.volume ), state( op.state ) {}
+
+	INLINE void Store( Operator& op ) const {
+		op.waveIndex = waveIndex;
+		op.rateIndex = rateIndex;
+		op.volume = volume;
+		op.state = state;
+	}
+
+	INLINE int32_t Envelope( const Operator& op ) {
+		switch ( state ) {
+		case Operator::ATTACK: {
+			rateIndex += op.attackAdd;
+			int32_t change = (int32_t)(rateIndex >> RATE_SH);
+			rateIndex &= RATE_MASK;
+			if ( change ) {
+				volume += ( (~volume) * change ) >> 3;
+				if ( volume < ENV_MIN ) {
+					volume = ENV_MIN;
+					rateIndex = 0;
+					state = Operator::DECAY;
+				}
+			}
+			return volume;
+		}
+		case Operator::DECAY:
+			rateIndex += op.decayAdd;
+			volume += (int32_t)(rateIndex >> RATE_SH);
+			rateIndex &= RATE_MASK;
+			if ( GCC_UNLIKELY(volume >= op.sustainLevel) ) {
+				if ( GCC_UNLIKELY(volume >= ENV_MAX) ) {
+					volume = ENV_MAX;
+					state = Operator::OFF;
+					return ENV_MAX;
+				}
+				rateIndex = 0;
+				state = Operator::SUSTAIN;
+			}
+			return volume;
+		case Operator::SUSTAIN:
+			if ( op.reg20 & Operator::MASK_SUSTAIN )
+				return volume;
+			/* FALLTHROUGH */
+		case Operator::RELEASE:
+			rateIndex += op.releaseAdd;
+			volume += (int32_t)(rateIndex >> RATE_SH);
+			rateIndex &= RATE_MASK;
+			if ( GCC_UNLIKELY(volume >= ENV_MAX) ) {
+				volume = ENV_MAX;
+				state = Operator::OFF;
+			}
+			return volume;
+		default:
+			return ENV_MAX;
+		}
+	}
+
+	INLINE int32_t Sample( const Operator& op, int32_t modulation ) {
+		Bitu vol = (Bitu)(currentLevel + Envelope( op ));
+		waveIndex += waveCurrent;
+		if ( ENV_SILENT( vol ) )
+			return 0;
+		Bitu index = ( waveIndex >> WAVE_SH ) + (Bitu)modulation;
+		return (int32_t)WaveForm0( index, vol << ( 3 - ENV_EXTRA ) );
+	}
+};
+
+static INLINE void RunBlockFMSine( Operator& op0, Operator& op1, int32_t& old0, int32_t& old1, uint8_t fb, uint32_t samples, int32_t* output ) {
+	SineOp s0( op0 ), s1( op1 );
+	int32_t o0 = old0, o1 = old1;
+	for ( Bitu i = 0; i < samples; i++ ) {
+		int32_t mod = (int32_t)((uint32_t)((o0 + o1)) >> fb);
+		o0 = o1;
+		o1 = s0.Sample( op0, mod );
+		output[ i ] += s1.Sample( op1, o0 );
+	}
+	s0.Store( op0 );
+	s1.Store( op1 );
+	old0 = o0;
+	old1 = o1;
+}
+#endif
+
+template<SynthMode mode>
 Channel* Channel::BlockTemplate( Chip* chip, uint32_t samples, int32_t* output ) {
 	switch( mode ) {
 	case sm2AM:
@@ -1050,41 +1178,30 @@ Channel* Channel::BlockTemplate( Chip* chip, uint32_t samples, int32_t* output )
 		Op( 4 )->Prepare( chip );
 		Op( 5 )->Prepare( chip );
 	}
-	for ( Bitu i = 0; i < samples; i++ ) {
-		//Early out for percussion handlers
-		if ( mode == sm2Percussion ) {
+	if ( mode == sm2Percussion ) {
+		for ( Bitu i = 0; i < samples; i++ )
 			GeneratePercussion<false>( chip, output + i );
-			continue;	//Prevent some uninitialized value bitching
-		}
-
-		//Do unsigned shift so we can shift out all bits but still stay in 10 bit range otherwise
-		int32_t mod = (int32_t)((uint32_t)((old[0] + old[1])) >> feedback);
-		old[0] = old[1];
-		old[1] = (int32_t)Op(0)->GetSample( mod );
-		int32_t sample;
-		int32_t out0 = old[0];
-		if ( mode == sm2AM ) {
-			sample = (int32_t)(out0 + Op(1)->GetSample( 0 ));
-		} else if ( mode == sm2FM ) {
-			sample = (int32_t)Op(1)->GetSample( out0 );
-		}
-		switch( mode ) {
-		case sm2AM:
-		case sm2FM:
-			output[ i ] += sample;
-			break;
-		default:
-			break;
-		}
-	}
-	switch( mode ) {
-	case sm2AM:
-	case sm2FM:
-		return ( this + 1 );
-	case sm2Percussion:
 		return( this + 3 );
 	}
-	return 0;
+#if ( DBOPL_WAVE == WAVE_HANDLER )
+	if ( mode == sm2FM && !( Op( 0 )->waveForm | Op( 1 )->waveForm ) ) {
+		RunBlockFMSine( *Op( 0 ), *Op( 1 ), old[0], old[1], feedback, samples, output );
+		return ( this + 1 );
+	}
+#endif
+	//Run the block on copies of the operators and the feedback memory: the
+	//stores to output[] could alias their fields, which would force every
+	//field back to memory after every sample
+	Operator op0 = *Op( 0 );
+	Operator op1 = *Op( 1 );
+	int32_t old0 = old[0];
+	int32_t old1 = old[1];
+	RunBlock< mode >( op0, op1, old0, old1, feedback, samples, output );
+	*Op( 0 ) = op0;
+	*Op( 1 ) = op1;
+	old[0] = old0;
+	old[1] = old1;
+	return ( this + 1 );
 }
 
 /*
@@ -1289,14 +1406,20 @@ uint32_t Chip::WriteAddr( uint32_t port, uint8_t val ) {
 	return 0u;
 }
 
-void Chip::GenerateBlock2( Bitu total, int32_t* output ) {
+void Chip::GenerateBlock2( Bitu total, int16_t* output ) {
 	while ( total > 0 ) {
-		uint32_t samples = ForwardLFO( (uint32_t)total );
-		memset(output, 0, sizeof(int32_t) * samples);
+		uint32_t samples = ForwardLFO( (uint32_t)( total < 256 ? total : 256 ) );
+		memset(mix, 0, sizeof(int32_t) * samples);
 //		int count = 0;
 		for( Channel* ch = chan; ch < chan + 9; ) {
 //			count++;
-			ch = (ch->*(ch->synthHandler))( this, samples, output );
+			ch = (ch->*(ch->synthHandler))( this, samples, mix );
+		}
+		for ( uint32_t i = 0; i < samples; i++ ) {
+			int32_t sample = mix[i] << 2;
+			if(sample > 32767) sample = 32767;
+			else if(sample < -32768) sample = -32768;
+			output[i] = (int16_t)sample;
 		}
 		total -= samples;
 		output += samples;
@@ -1574,17 +1697,6 @@ void YM3812Write(int which, uint32_t reg, uint8_t val)
 
 void YM3812UpdateOne(int which, int16_t *stream, int length)
 {
-	int32_t buffer[length * 2];
-	int i;
-
-    oplChip.GenerateBlock2(length, buffer);
-
-    for(i = 0; i < length; i++)
-    {
-        int32_t sample = buffer[i] << 2;
-        if(sample > 32767) sample = 32767;
-        else if(sample < -32768) sample = -32768;
-        stream[i] = sample;
-    }
+    oplChip.GenerateBlock2(length, stream);
 }
 }
