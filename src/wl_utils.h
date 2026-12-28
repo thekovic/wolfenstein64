@@ -10,8 +10,16 @@
 #define FRACBITS         16
 
 void     *safe_malloc (size_t size, const char *fname, uint32_t line);
-fixed    FixedMul (fixed a, fixed b);
-fixed    FixedDiv (fixed a, fixed b);
+
+static inline fixed FixedMul (fixed a, fixed b)
+{
+    return (fixed)(((int64_t)a * b + 0x8000) >> FRACBITS);
+}
+
+static inline fixed FixedDiv (fixed a, fixed b)
+{
+    return (fixed)(((int64_t)a * (1 << FRACBITS)) / b);
+}
 
 word     READWORD (byte *ptr);
 longword READLONGWORD (byte *ptr);

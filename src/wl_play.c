@@ -39,10 +39,10 @@ boolean singlestep,godmode = false,noclip = false,ammocheat,mapreveal = false;
 int     extravbls;
 
 tiletype tilemap[MAPSIZE][MAPSIZE]; // wall values only
-byte     spotvis[MAPSIZE][MAPSIZE];
+byte     spotvis[MAPSIZE][MAPSIZE] __attribute__((aligned(8)));
 objtype *actorat[MAPSIZE][MAPSIZE];
 #ifdef REVEALMAP
-bool     mapseen[MAPSIZE][MAPSIZE];
+bool     mapseen[MAPSIZE][MAPSIZE] __attribute__((aligned(8)));
 #endif
 
 //

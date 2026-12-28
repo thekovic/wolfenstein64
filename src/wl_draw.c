@@ -17,6 +17,10 @@
 
 #define ACTORSIZE       0x4000
 
+#define MAXVIEWWIDTH    320
+#define MAXVIEWHEIGHT   200
+#define WALLTILE_W      8
+
 /*
 =============================================================================
 
@@ -62,14 +66,16 @@ void    DrawScaleds (void);
 void    CalcTics (void);
 void    ThreeDRefresh (void);
 
-#ifdef USE_SKYWALLPARALLAX
-void    ScaleSkyPost();
-#endif
-
 int     postx;
 byte    *postsource;
 #ifdef USE_SKYWALLPARALLAX
 byte    *postsourcesky;
+#endif
+
+// The ray pass records the texture column for each screen column.
+static const byte *postsources[MAXVIEWWIDTH];
+#ifdef USE_SKYWALLPARALLAX
+static const byte *postskies[MAXVIEWWIDTH];   // where postsources is NULL
 #endif
 
 //
@@ -300,118 +306,128 @@ int16_t CalcHeight (void)
 /*
 ===================
 =
-= ScalePost
+= DrawPostTo
 =
 ===================
 */
 
-void ScalePost (void)
+static inline __attribute__((always_inline)) void DrawPostTo (
+    byte *dest, const int pitch, int x, const byte *source)
 {
-    int ywcount, yoffs, yw, yd, yendoffs;
-    byte col;
-
-#ifdef USE_SKYWALLPARALLAX
-    if (tilehit == 16)
-    {
-        ScaleSkyPost();
+    int h = wallheight[x] >> 3;
+    if (h <= 0)
         return;
-    }
-#endif
 
+    const int bottom = centery + h - 1;
+    const int y = centery > h ? centery - h : 0;
+    int count = (bottom < viewheight ? bottom : viewheight - 1) - y + 1;
+    if (count <= 0)
+        return;
+
+    // At k pixels above the bottom, the original DDA samples
+    // TEXTURESIZE - 1 - floor(k * (TEXTURESIZE/2) / h).
+    const unsigned num = (bottom - y) * (TEXTURESIZE/2);
+    int texel = TEXTURESIZE - 1 - num / h;
+    int r = num % h;
+    int offset = y * pitch;
 #ifdef USE_SHADING
-    byte *curshades = shadetable[GetShade(wallheight[postx])];
-#endif
-
-    ywcount = yd = wallheight[postx] >> 3;
-    if(yd <= 0) yd = 100;
-
-    yoffs = (centery - ywcount) * bufferPitch;
-    if(yoffs < 0) yoffs = 0;
-    yoffs += postx;
-
-    yendoffs = centery + ywcount - 1;
-    yw=TEXTURESIZE-1;
-
-    while(yendoffs >= viewheight)
-    {
-        ywcount -= TEXTURESIZE/2;
-        while(ywcount <= 0)
-        {
-            ywcount += yd;
-            yw--;
-        }
-        yendoffs--;
-    }
-    if(yw < 0) return;
-
-#ifdef USE_SHADING
-    col = curshades[postsource[yw]];
+    const byte *shades = shadetable[GetShade(wallheight[x])];
+#define POSTTEXEL(i) shades[source[i]]
 #else
-    col = postsource[yw];
+#define POSTTEXEL(i) source[i]
 #endif
-    yendoffs = yendoffs * bufferPitch + postx;
-    while(yoffs <= yendoffs)
+
+    if (h > TEXTURESIZE/2)
     {
-        vbuf[yendoffs] = col;
-        ywcount -= TEXTURESIZE/2;
-        if(ywcount <= 0)
+        // Step top to bottom, reading each magnified texel just once.
+        do
         {
+            int run = (r >> (TEXTURESHIFT - 1)) + 1;
+            if (run > count)
+                run = count;
+            count -= run;
+            const byte color = POSTTEXEL(texel);
+            const int end = offset + run * pitch;
             do
             {
-                ywcount += yd;
-                yw--;
+                dest[offset] = color;
+                offset += pitch;
             }
-            while(ywcount <= 0);
-            if(yw < 0) break;
-#ifdef USE_SHADING
-            col = curshades[postsource[yw]];
-#else
-            col = postsource[yw];
-#endif
+            while (offset != end);
+            texel++;
+            r = (r & (TEXTURESIZE/2 - 1)) + h - TEXTURESIZE/2;
         }
-        yendoffs -= bufferPitch;
+        while (count);
+        return;
     }
+
+    // Minified posts advance by at least one texel per screen row.
+    const int texstep = (TEXTURESIZE/2) / h;
+    const int rstep = (TEXTURESIZE/2) % h;
+    do
+    {
+        dest[offset] = POSTTEXEL(texel);
+        offset += pitch;
+        texel += texstep;
+        r -= rstep;
+        if (r < 0)
+        {
+            r += h;
+            texel++;
+        }
+    }
+    while (--count);
+#undef POSTTEXEL
 }
 
 #ifdef USE_SKYWALLPARALLAX
-void ScaleSkyPost (void)
+static void DrawSkyPostTo (byte *dest, int pitch, int x, const byte *sky)
 {
-    int ywcount, yoffs, yendoffs, texoffs;
-    byte col;
-    int midy, y, skyheight;
+    int top = viewheight / 2 - 1;
+    int bottom = top + (wallheight[x] >> 3) * 2 - 1;
+    if (top < 0)
+        top = 0;
+    if (bottom >= viewheight)
+        bottom = viewheight - 1;
 
-    skyheight = viewheight;
-    ywcount = wallheight[postx] >> 3;
-
-    midy = (viewheight / 2) - 1;
-
-    yoffs = midy * bufferPitch;
-    if(yoffs < 0) yoffs = 0;
-    yoffs += postx;
-
-    yendoffs = midy + (ywcount * 2) - 1;
-
-    if (yendoffs >= viewheight)
-        yendoffs = viewheight - 1;
-
-    int curang = pixelangle[postx] + midangle;
+    int curang = pixelangle[x] + midangle;
     if(curang < 0)
         curang += FINEANGLES;
     else if(curang >= FINEANGLES)
         curang -= FINEANGLES;
     int xtex = curang * USE_SKYWALLPARALLAX * TEXTURESIZE / FINEANGLES;
-    texoffs = TEXTUREMASK - ((xtex & (TEXTURESIZE - 1)) << TEXTURESHIFT);
+    int texoffs = TEXTUREMASK - ((xtex & (TEXTURESIZE - 1)) << TEXTURESHIFT);
 
-    y = yendoffs;
-    yendoffs = yendoffs * bufferPitch + postx;
-    while(yoffs <= yendoffs)
-    {
-        vbuf[yendoffs] = postsourcesky[texoffs + (y * TEXTURESIZE) / skyheight];
-        yendoffs -= bufferPitch;
-        y--;
-    }
+    for (int y = bottom; y >= top; y--)
+        dest[y * pitch] = sky[texoffs + (y * TEXTURESIZE) / viewheight];
 }
 #endif
+
+// The debug shape viewer still draws directly to the screen.
+void ScalePost (void)
+{
+#ifdef USE_SKYWALLPARALLAX
+    if (tilehit == 16)
+    {
+        DrawSkyPostTo (vbuf + postx, bufferPitch, postx, postsourcesky);
+        return;
+    }
+#endif
+    DrawPostTo (vbuf + postx, bufferPitch, postx, postsource);
+}
+
+static inline void QueuePost (void)
+{
+#ifdef USE_SKYWALLPARALLAX
+    if (tilehit == 16)
+    {
+        postsources[pixx] = NULL;
+        postskies[pixx] = postsourcesky;
+        return;
+    }
+#endif
+    postsources[pixx] = postsource;
+}
 
 /*
 ====================
@@ -438,7 +454,6 @@ void HitVertWall (void)
     }
 
     wallheight[pixx] = CalcHeight();
-    postx = pixx;
 
     if (lastside == 1 && lasttilehit == tilehit && !(tilehit & BIT_WALL))
     {
@@ -476,7 +491,7 @@ void HitVertWall (void)
 #endif
     }
 
-    ScalePost ();
+    QueuePost ();
 }
 
 
@@ -504,7 +519,6 @@ void HitHorizWall (void)
         texture = TEXTUREMASK - texture;
 
     wallheight[pixx] = CalcHeight();
-    postx = pixx;
 
     if (lastside == 0 && lasttilehit == tilehit && !(tilehit & BIT_WALL))
     {
@@ -542,7 +556,7 @@ void HitHorizWall (void)
 #endif
     }
 
-    ScalePost ();
+    QueuePost ();
 }
 
 //==========================================================================
@@ -565,7 +579,6 @@ void HitHorizDoor (void)
     texture = ((xintercept - doorposition[doornum]) >> FIXED2TEXSHIFT) & TEXTUREMASK;
 
     wallheight[pixx] = CalcHeight();
-    postx = pixx;
 
     if (lasttilehit == tilehit)
     {
@@ -604,7 +617,7 @@ void HitHorizDoor (void)
         postsource = PM_GetPage(doorpage) + texture;
     }
 
-    ScalePost ();
+    QueuePost ();
 }
 
 //==========================================================================
@@ -627,7 +640,6 @@ void HitVertDoor (void)
     texture = ((yintercept - doorposition[doornum]) >> FIXED2TEXSHIFT) & TEXTUREMASK;
 
     wallheight[pixx] = CalcHeight();
-    postx = pixx;
 
     if (lasttilehit == tilehit)
     {
@@ -666,7 +678,7 @@ void HitVertDoor (void)
         postsource = PM_GetPage(doorpage) + texture;
     }
 
-    ScalePost ();
+    QueuePost ();
 }
 
 //==========================================================================
@@ -687,6 +699,93 @@ byte vgaCeiling[]=
 #endif
 };
 
+// Draw columns into a small cached strip, then write eight pixels per store
+// to the screen. Restore the strip's ceiling and floor while flushing it.
+typedef uint64_t __attribute__((may_alias)) tilerow_t;
+static tilerow_t walltile[MAXVIEWHEIGHT];
+#ifdef USE_SHADING
+static tilerow_t walltilefill[MAXVIEWHEIGHT];
+#else
+static tilerow_t wallceiling, wallfloor;
+#endif
+
+static tilerow_t TileRow (byte color)
+{
+    return color * 0x0101010101010101ULL;
+}
+
+static void SetupWallTile (void)
+{
+    const byte ceiling = vgaCeiling[gamestate.episode*10+gamestate.mapon];
+    const int mid = viewheight / 2;
+#ifdef USE_SHADING
+    for (int y = 0; y < mid; y++)
+        walltile[y] = walltilefill[y] = TileRow(shadetable[GetShade((mid - y) << 3)][ceiling]);
+    for (int y = mid; y < viewheight; y++)
+        walltile[y] = walltilefill[y] = TileRow(shadetable[GetShade((y - mid) << 3)][0x19]);
+#else
+    wallceiling = TileRow(ceiling);
+    wallfloor = TileRow(0x19);
+    for (int y = 0; y < mid; y++)
+        walltile[y] = wallceiling;
+    for (int y = mid; y < viewheight; y++)
+        walltile[y] = wallfloor;
+#endif
+}
+
+static void FlushWallTile (int x)
+{
+    byte *dest = vbuf + x;
+    const int pitch = bufferPitch;
+    int y = 0, offset = 0;
+#ifdef USE_SHADING
+    for (; y < viewheight; y++, offset += pitch)
+    {
+        *(tilerow_t *)(dest + offset) = walltile[y];
+        walltile[y] = walltilefill[y];
+    }
+#else
+    const tilerow_t ceilrow = wallceiling, floorrow = wallfloor;
+    for (; y < viewheight / 2; y++, offset += pitch)
+    {
+        *(tilerow_t *)(dest + offset) = walltile[y];
+        walltile[y] = ceilrow;
+    }
+    for (; y < viewheight; y++, offset += pitch)
+    {
+        *(tilerow_t *)(dest + offset) = walltile[y];
+        walltile[y] = floorrow;
+    }
+#endif
+}
+
+static inline __attribute__((always_inline)) void DrawQueuedPost (
+    byte *dest, const int pitch, int x)
+{
+#ifdef USE_SKYWALLPARALLAX
+    if (!postsources[x])
+    {
+        DrawSkyPostTo (dest, pitch, x, postskies[x]);
+        return;
+    }
+#endif
+    DrawPostTo (dest, pitch, x, postsources[x]);
+}
+
+static void DrawWallTiles (void)
+{
+    assert(viewheight <= MAXVIEWHEIGHT && viewwidth % WALLTILE_W == 0);
+    assert((((uintptr_t)vbuf | bufferPitch) & (WALLTILE_W - 1)) == 0);
+    SetupWallTile ();
+    for (int x = 0; x < viewwidth; x += WALLTILE_W)
+    {
+        for (int c = 0; c < WALLTILE_W; c++)
+            DrawQueuedPost ((byte *)&walltile + c, WALLTILE_W, x + c);
+        FlushWallTile (x);
+    }
+}
+
+#if defined(USE_FEATUREFLAGS) && defined(USE_STARSKY)
 /*
 =====================
 =
@@ -695,7 +794,7 @@ byte vgaCeiling[]=
 =====================
 */
 
-void VGAClearScreen (void)
+static void VGAClearScreen (void)
 {
     byte ceiling=vgaCeiling[gamestate.episode*10+gamestate.mapon];
 
@@ -724,6 +823,7 @@ void VGAClearScreen (void)
     }
 #endif
 }
+#endif
 
 //==========================================================================
 
@@ -1110,7 +1210,7 @@ bool WallRefresh_TracePushWall(
 /*
 =====================
 =
-= WallRefresh
+= CastWallRays
 =
 = For each column of pixels on screen, cast a ray from the player
 = to the nearest wall
@@ -1122,7 +1222,7 @@ bool WallRefresh_TracePushWall(
 =====================
 */
 
-void WallRefresh (void)
+static void CastWallRays (void)
 {
     int32_t   xstep,ystep;
     fixed     xinttemp,yinttemp;                            // holds temporary intercept position
@@ -1131,6 +1231,7 @@ void WallRefresh (void)
     int       pwallposnorm,pwallposinv,pwallposi;           // holds modified pwallpos
     bool      passdoor;
 
+    assert(viewwidth <= MAXVIEWWIDTH);
     for (pixx = 0; pixx < viewwidth; pixx++)
     {
         WallRefresh_AngleSetup(&xstep, &ystep, &xpartial, &ypartial);
@@ -1149,9 +1250,6 @@ void WallRefresh (void)
         if (WallRefresh_TracePushWall(xstep, ystep, xpartial, ypartial))
             continue;
 
-        // NOTE: Effect of the above is very negligible (< 3 us per ray).
-        // Optimization needs to happen in the HitVertWall/HitHorizWall functions.
-
 //
 // trace along this angle until we hit a wall
 //
@@ -1165,9 +1263,6 @@ void WallRefresh (void)
             if ((ytilestep == -1 && yinttile <= ytile) || (ytilestep == 1 && yinttile >= ytile))
                 goto horizentry;
 vertentry:
-#ifdef REVEALMAP
-            mapseen[xtile][yinttile] = true;
-#endif
             //
             // get the wall value from tilemap
             //
@@ -1191,6 +1286,9 @@ vertentry:
 
             if (tilehit)
             {
+#ifdef REVEALMAP
+                mapseen[xtile][yinttile] = true;
+#endif
                 if (tilehit & BIT_DOOR)
                 {
                     //
@@ -1376,9 +1474,6 @@ passvert:
                 goto vertentry;
 
 horizentry:
-#ifdef REVEALMAP
-            mapseen[xinttile][ytile] = true;
-#endif
             //
             // get the wall value from tilemap
             //
@@ -1402,6 +1497,9 @@ horizentry:
 
             if (tilehit)
             {
+#ifdef REVEALMAP
+                mapseen[xinttile][ytile] = true;
+#endif
                 if (tilehit & BIT_DOOR)
                 {
                     //
@@ -1578,6 +1676,16 @@ passhoriz:
             xinttile = xintercept >> TILESHIFT;
         }
     }
+
+#ifdef REVEALMAP
+    // Nonempty cells were marked above. Merge passed cells here so empty
+    // cells don't cause writes to both mapseen and spotvis during tracing.
+    typedef uint64_t __attribute__((may_alias)) mapword_t;
+    mapword_t *seen = (mapword_t *)mapseen;
+    const mapword_t *vis = (const mapword_t *)spotvis;
+    for (int i = 0; i < MAPAREA / 8; i++)
+        seen[i] |= vis[i];
+#endif
 }
 
 
@@ -1645,15 +1753,21 @@ void ThreeDRefresh (void)
     Setup3DView ();
 
 //
-// follow the walls from there to the right, drawing as we go
+// Keep map accesses in the ray pass separate from the strip writes.
 //
-    VGAClearScreen ();
+    CastWallRays ();
 #if defined(USE_FEATUREFLAGS) && defined(USE_STARSKY)
     if(GetFeatureFlags() & FF_STARSKY)
-        DrawStarSky();
+    {
+        // Stars are a pre-drawn background instead of a solid strip fill.
+        VGAClearScreen ();
+        DrawStarSky ();
+        for (int x = 0; x < viewwidth; x++)
+            DrawQueuedPost (vbuf + x, bufferPitch, x);
+    }
+    else
 #endif
-
-    WallRefresh ();
+        DrawWallTiles ();
 
 #if defined(USE_FEATUREFLAGS) && defined(USE_PARALLAX)
     if(GetFeatureFlags() & FF_PARALLAXSKY)

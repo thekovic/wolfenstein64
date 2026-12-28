@@ -25,18 +25,6 @@ void *safe_malloc (size_t size, const char *fname, uint32_t line)
     return ptr;
 }
 
-fixed FixedMul (fixed a, fixed b)
-{
-    return (fixed)(((int64_t)a * b + 0x8000) >> FRACBITS);
-}
-
-fixed FixedDiv (fixed a, fixed b)
-{
-    int64_t c = ((int64_t)a << FRACBITS) / (int64_t)b;
-
-    return (fixed)c;
-}
-
  __attribute__((always_inline))
 char* itoa(int value, char* string, int radix)
 {

@@ -93,6 +93,6 @@ $(ROMNAME).z64: $(BUILD_DIR)/$(ROMNAME).dfs
 clean:
 	rm -rf $(BUILD_DIR) filesystem/ $(ROMNAME).z64
 
--include $(wildcard $(BUILD_DIR)/$(SOURCE_DIR)/*.d)
+-include $(OBJECT_FILES:.o=.d)
 
 .PHONY: all clean
