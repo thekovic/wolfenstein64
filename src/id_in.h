@@ -9,6 +9,7 @@
 #define	__ID_IN_H_
 
 #include "n64_main.h"
+#include "n64_perfov.h"
 #include "wl_types.h"
 
 #ifdef	__DEBUG__
@@ -54,8 +55,20 @@ extern	void		IN_StopDemo(void),IN_FreeDemoBuffer(void),
 					IN_Ack(void);
 extern	boolean		IN_UserInput(longword delay);
 
-void    IN_WaitAndProcessEvents();
 void    IN_ProcessEvents();
+
+/* Port 1 game input; overlay buttons are claimed until release. */
+static inline joypad_buttons_t IN_Buttons(void)
+{
+    return (joypad_buttons_t) { .raw = joypad_get_buttons(JOYPAD_PORT_1).raw & ~perfov_claimed };
+}
+
+static inline joypad_buttons_t IN_ButtonsPressed(void)
+{
+    return (joypad_buttons_t) { .raw = joypad_get_buttons_pressed(JOYPAD_PORT_1).raw & ~perfov_claimed };
+}
+
+joypad_8way_t IN_Direction(void);
 
 void    IN_GetJoyDelta(int *dx,int *dy);
 

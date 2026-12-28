@@ -298,7 +298,7 @@ US_ControlPanel ()
 #ifndef SPEARDEMO
         IN_ProcessEvents();
 
-        joypad_buttons_t buttons = joypad_get_buttons(JOYPAD_PORT_1);
+        joypad_buttons_t buttons = IN_Buttons();
         //
         // EASTER EGG FOR SPEAR OF DESTINY!
         //
@@ -321,7 +321,7 @@ US_ControlPanel ()
             while (buttons.l || buttons.r)
             {
                 IN_ProcessEvents();
-                buttons = joypad_get_buttons(JOYPAD_PORT_1);
+                buttons = IN_Buttons();
             }
             IN_Ack ();
 
@@ -1297,7 +1297,7 @@ CP_Control (int blank)
         }
         else if (CtlItems.curpos == CTL_MOUSESENS)
         {
-            joypad_8way_t dir = joypad_get_direction(JOYPAD_PORT_1, JOYPAD_2D_LH);
+            joypad_8way_t dir = IN_Direction();
             switch (dir)
             {
                 case JOYPAD_8WAY_LEFT:
@@ -1327,7 +1327,7 @@ CP_Control (int blank)
         }
         else if (CtlItems.curpos == CTL_STICKSENS)
         {
-            joypad_8way_t dir = joypad_get_direction(JOYPAD_PORT_1, JOYPAD_2D_LH);
+            joypad_8way_t dir = IN_Direction();
             switch (dir)
             {
                 case JOYPAD_8WAY_LEFT:
@@ -1617,7 +1617,7 @@ EnterCtrlData (int index, CustomCtrls * cust, void (*DrawRtn) (int), void (*Prin
                         break;
 
                     case JOYSTICK:
-                        button = joypad_get_buttons_pressed(JOYPAD_PORT_1);
+                        button = IN_ButtonsPressed();
 
                         if (button.raw)
                         {
@@ -2432,7 +2432,7 @@ HandleMenu (CP_iteminfo * item_i, CP_itemtype * items, void (*routine) (int w))
         // GET INPUT
         //
         ReadAnyControl (&ci);
-        joypad_buttons_t pad = joypad_get_buttons(JOYPAD_PORT_1);
+        joypad_buttons_t pad = IN_Buttons();
         switch (ci.dir)
         {
                 ////////////////////////////////////////////////

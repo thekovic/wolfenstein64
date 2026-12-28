@@ -1032,7 +1032,7 @@ static void InitGame()
 	IN_ProcessEvents();
 
 #ifndef SPEARDEMO
-    if (joypad_get_buttons(JOYPAD_PORT_1).c_up)
+    if (IN_Buttons().c_up)
     {
         DoJukebox();
         didjukebox=true;
@@ -1355,7 +1355,7 @@ static void DemoLoop()
         VW_FadeOut ();
 
 #ifdef DEBUGKEYS
-        joypad_buttons_t buttons = joypad_get_buttons(JOYPAD_PORT_1);
+        joypad_buttons_t buttons = IN_Buttons();
         if (buttons.l && buttons.r && buttons.c_down && param_debugmode)
             RecordDemo ();
         else

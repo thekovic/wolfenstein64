@@ -130,7 +130,10 @@ void N64_SaveConfig(void)
 
 void Present(surface_t *surface)
 {
+    PERFOV_BEGIN(POV_FB_WAIT);
     surface_t *cur = display_get();
+    PERFOV_END(POV_FB_WAIT);
+    PERFOV_BEGIN(POV_BLIT);
     rdpq_attach_clear(cur, NULL);
     rdpq_set_mode_copy(false);
     rdpq_mode_tlut(TLUT_RGBA16);
@@ -139,7 +142,15 @@ void Present(surface_t *surface)
 #ifdef SHOWFPS
     rdpq_text_printf(NULL, FONT_BUILTIN_DEBUG_MONO, 16, 20, "FPS: %f", display_get_fps());
 #endif
+    PERFOV_END(POV_BLIT);
+    if (perfov_visible)
+        PerfOverlayDraw();
+    PERFOV_BEGIN(POV_RDP_WAIT);
     rdpq_detach_wait();
+    PERFOV_END(POV_RDP_WAIT);
+    // If presentation becomes asynchronous, move counter sampling to its completion callback.
+    if (perfov_visible)
+        PerfOverlayComplete();
     display_show(cur);
 }
 

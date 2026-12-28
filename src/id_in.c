@@ -75,20 +75,60 @@ void IN_GetJoyDelta(int *dx,int *dy)
     *dy = CLAMP(-y * (stickadjustment + 8) / 32, -127, 127);
 }
 
-void IN_WaitAndProcessEvents()
+static void PollJoypad(bool repaint)
 {
-    uint16_t prev = joypad_get_buttons(JOYPAD_PORT_1).raw;
+    joypad_poll();
+    uint16_t held = joypad_get_buttons(JOYPAD_PORT_1).raw;
+    if ((held & POV_CHORD) == POV_CHORD || perfov_claimed ||
+        (perfov_visible && (held & POV_PAGE_BITS)))
+    {
+        if (PerfOverlayPad(held, joypad_get_buttons_pressed(JOYPAD_PORT_1).raw) && repaint)
+            VW_UpdateScreen();  // Only redraw here if the caller is blocking on a complete picture.
+    }
+}
+
+static void WaitForInput(bool repaint)
+{
+    uint16_t prev = IN_Buttons().raw;
     do {
-        joypad_poll();
-    } while (joypad_get_buttons(JOYPAD_PORT_1).raw == prev);
+        PollJoypad(repaint);
+    } while (IN_Buttons().raw == prev);
+}
+
+static void PollInput(bool repaint)
+{
+  PollJoypad(repaint);
+  // Poll audio here so that sound can be played while waiting for input
+  // (such as the intro screen)
+  SD_Poll();
 }
 
 void IN_ProcessEvents()
 {
-  joypad_poll();
-  // Poll audio here so that sound can be played while waiting for input
-  // (such as the intro screen)
-  SD_Poll();
+    PollInput(false);
+}
+
+joypad_8way_t IN_Direction(void)
+{
+    if (!perfov_claimed)
+        return joypad_get_direction(JOYPAD_PORT_1, JOYPAD_2D_LH);
+
+    // Match JOYPAD_2D_LH: stick takes precedence over the filtered D-Pad.
+    joypad_8way_t stick = joypad_get_direction(JOYPAD_PORT_1, JOYPAD_2D_STICK);
+    if (stick != JOYPAD_8WAY_NONE)
+        return stick;
+    switch (IN_Buttons().raw & (POV_UP | POV_DOWN | POV_LEFT | POV_RIGHT))
+    {
+        case POV_UP:                return JOYPAD_8WAY_UP;
+        case POV_UP | POV_LEFT:     return JOYPAD_8WAY_UP_LEFT;
+        case POV_UP | POV_RIGHT:    return JOYPAD_8WAY_UP_RIGHT;
+        case POV_DOWN:              return JOYPAD_8WAY_DOWN;
+        case POV_DOWN | POV_LEFT:   return JOYPAD_8WAY_DOWN_LEFT;
+        case POV_DOWN | POV_RIGHT:  return JOYPAD_8WAY_DOWN_RIGHT;
+        case POV_LEFT:              return JOYPAD_8WAY_LEFT;
+        case POV_RIGHT:             return JOYPAD_8WAY_RIGHT;
+        default:                    return JOYPAD_8WAY_NONE;
+    }
 }
 
 
@@ -139,7 +179,7 @@ IN_ReadControl(int player,ControlInfo *info)
 
   IN_ProcessEvents();
 
-  joypad_8way_t dir = joypad_get_direction(JOYPAD_PORT_1, JOYPAD_2D_LH);
+  joypad_8way_t dir = IN_Direction();
 
   if (dir == JOYPAD_8WAY_UP_LEFT)
     mx = motion_Left,my = motion_Up;
@@ -158,7 +198,7 @@ IN_ReadControl(int player,ControlInfo *info)
   else if (dir == JOYPAD_8WAY_RIGHT)
     mx = motion_Right;
 
-  joypad_buttons_t pad = joypad_get_buttons_pressed(JOYPAD_PORT_1);
+  joypad_buttons_t pad = IN_ButtonsPressed();
 
   dx = mx * 127;
   dy = my * 127;
@@ -185,10 +225,10 @@ void IN_StartAck(void)
 }
 
 
-boolean IN_CheckAck (void)
+static boolean CheckAck(bool repaint)
 {
     // see if something has been pressed
-    uint16_t buttons = joypad_get_buttons_pressed(JOYPAD_PORT_1).raw;
+    uint16_t buttons = IN_ButtonsPressed().raw;
 
     for(int i = 0; i < 16; i++)
     {
@@ -198,8 +238,8 @@ boolean IN_CheckAck (void)
             // Wait until button has been released
             do
             {
-                IN_WaitAndProcessEvents();
-                buttons = joypad_get_buttons(JOYPAD_PORT_1).raw;
+                WaitForInput(repaint);
+                buttons = IN_Buttons().raw;
             }
             while(buttons & bit);
 
@@ -207,21 +247,25 @@ boolean IN_CheckAck (void)
         }
     }
 
-    IN_ProcessEvents();
+    PollInput(repaint);
 
     return false;
 }
 
+boolean IN_CheckAck (void)
+{
+    return CheckAck(false);
+}
 
 void IN_Ack (void)
 {
-    IN_StartAck ();
+    PollInput(true);
 
     do
     {
-        IN_WaitAndProcessEvents();
+        WaitForInput(true);
     }
-    while(!IN_CheckAck ());
+    while(!CheckAck(true));
 }
 
 
@@ -238,10 +282,10 @@ boolean IN_UserInput(longword delay)
 	uint64_t	lasttime;
 
 	lasttime = GetTimeCount();
-	IN_StartAck ();
+	PollInput(true);
 	do
 	{
-		if (IN_CheckAck())
+		if (CheckAck(true))
 		{
 			return true;
 		}

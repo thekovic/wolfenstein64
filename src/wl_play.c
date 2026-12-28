@@ -278,7 +278,7 @@ void PollMouseButtons (void)
 void PollJoystickButtons (void)
 {
     int i,val;
-    joypad_buttons_t buttons = joypad_get_buttons(JOYPAD_PORT_1);
+    joypad_buttons_t buttons = IN_Buttons();
 
     for(i = 0, val = (1<<15); i < 16; i++, val >>= 1)
     {
@@ -508,7 +508,7 @@ void CheckKeys (void)
         return;
 
 #if 0
-    joypad_buttons_t buttons = joypad_get_buttons(JOYPAD_PORT_1);
+    joypad_buttons_t buttons = IN_Buttons();
 
     //
     // SECRET CHEAT CODE: TAB-G-F10
@@ -1236,6 +1236,7 @@ void PlayLoop (void)
 //
 // actor thinking
 //
+        PERFOV_BEGIN(POV_LOGIC);
         madenoise = false;
 
         MoveDoors ();
@@ -1245,6 +1246,7 @@ void PlayLoop (void)
             DoActor (obj);
 
         UpdatePaletteShifts ();
+        PERFOV_END(POV_LOGIC);
 
         ThreeDRefresh ();
 

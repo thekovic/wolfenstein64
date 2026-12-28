@@ -897,6 +897,8 @@ void DrawScaleds (void)
 // draw from back to front
 //
     numvisable = (int) (visptr-&vislist[0]);
+    if (perfov_visible)
+        perfov_objects = numvisable;
 
     if (!numvisable)
         return;                                                                 // no visable objects
@@ -992,7 +994,12 @@ void CalcTics (void)
     if(!tics)
     {
         // wait until end of current tic
+        PERFOV_BEGIN(POV_IDLE);
+        uint32_t audio_before = perfov_visible ? perfov_ticks[POV_AUDIO] : 0;
         VL_Wait(((lasttimecount + 1) * 100) / 7 - curtime);
+        if (perfov_visible)
+            perfov_ticks[POV_IDLE] += TICKS_READ() - pov_start_POV_IDLE -
+                (perfov_ticks[POV_AUDIO] - audio_before);
         tics = 1;
     }
 
@@ -1623,6 +1630,7 @@ void Setup3DView (void)
 
 void ThreeDRefresh (void)
 {
+    PERFOV_BEGIN(POV_VIEW);
 //
 // clear out the traced array
 //
@@ -1684,6 +1692,7 @@ void ThreeDRefresh (void)
 #endif
 
     DrawPlayerWeapon ();    // draw player's hands
+    PERFOV_END(POV_VIEW);
 
     if(viewsize == 21 && gamestate.weapon != -1)
         ShowActStatus();

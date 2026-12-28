@@ -513,7 +513,7 @@ US_LineInput(int x,int y,char *buf,const char *def,boolean escok,
 		if (cursorvis)
 			USL_XORICursor(x,y,s,cursor);
 
-		buttons = joypad_get_buttons_pressed(JOYPAD_PORT_1);
+		buttons = IN_ButtonsPressed();
 
 		checkkey = true;
 		curtime = GetTimeCount();
@@ -585,7 +585,7 @@ US_LineInput(int x,int y,char *buf,const char *def,boolean escok,
 
 		if((int)(curtime - lastbuttontime) > TickBase / 4)   // 250 ms
 		{
-            joypad_buttons_t button = joypad_get_buttons(JOYPAD_PORT_1);
+            joypad_buttons_t button = IN_Buttons();
 			if(button.l && button.r && button.start && escok)    // acts as escape
 			{
 				done = true;

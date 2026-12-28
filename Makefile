@@ -63,7 +63,7 @@ SOURCE_FILES := id_ca.c id_in.c id_pm.c id_sd.c id_us.c id_vh.c id_vl.c \
 				signon.c wl_act1.c wl_act2.c wl_agent.c wl_atmos.c wl_cloudsky.c \
 				wl_debug.c wl_draw.c wl_game.c wl_inter.c wl_main.c wl_menu.c \
 				wl_parallax.c wl_plane.c wl_play.c wl_scale.c wl_shade.c wl_state.c \
-				wl_text.c wl_utils.c dbopl.cpp n64_main.c
+				wl_text.c wl_utils.c dbopl.cpp n64_main.c n64_perfov.c
 
 SOURCE_FILES := $(addprefix $(SOURCE_DIR)/,$(SOURCE_FILES))
 C_SOURCES   := $(filter %.c,$(SOURCE_FILES))

@@ -959,7 +959,9 @@ void ShowActStatus()
     int height = pictable[picnum].height;
     int destx = (screenWidth-320)/2 + 9;
     int desty = screenHeight - (height - 4);
+    PERFOV_BEGIN(POV_HUD);
     VL_MemToScreenScaledCoord2(source, width, height, 9, 4, destx, desty, width - 18, height - 7);
+    PERFOV_END(POV_HUD);
 
     ingame = false;
     DrawFace ();

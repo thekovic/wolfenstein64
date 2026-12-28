@@ -20,6 +20,7 @@ void VWB_DrawPropString(const char* string)
 
 	dest = VL_LockSurface(screenBuffer);
 	if(dest == NULL) return;
+	PERFOV_BEGIN(POV_HUD);
 
 	font = (fontstruct *) grsegs[STARTFONT+fontnumber];
 	height = font->height;
@@ -46,6 +47,7 @@ void VWB_DrawPropString(const char* string)
 	}
 
 	VL_UnlockSurface(screenBuffer);
+	PERFOV_END(POV_HUD);
 }
 
 
@@ -81,6 +83,7 @@ void VWB_DrawTile8 (int x, int y, int tile)
 
 void VWB_DrawPic (int x, int y, int chunknum)
 {
+	PERFOV_BEGIN(POV_HUD);
 	int	picnum = chunknum - STARTPICS;
 	unsigned width,height;
 
@@ -90,10 +93,12 @@ void VWB_DrawPic (int x, int y, int chunknum)
 	height = pictable[picnum].height;
 
 	VL_MemToScreen (grsegs[chunknum],width,height,x,y);
+	PERFOV_END(POV_HUD);
 }
 
 void VWB_DrawPicScaledCoord (int scx, int scy, int chunknum)
 {
+	PERFOV_BEGIN(POV_HUD);
 	int	picnum = chunknum - STARTPICS;
 	unsigned width,height;
 
@@ -101,6 +106,7 @@ void VWB_DrawPicScaledCoord (int scx, int scy, int chunknum)
 	height = pictable[picnum].height;
 
     VL_MemToScreenScaledCoord (grsegs[chunknum],width,height,scx,scy);
+	PERFOV_END(POV_HUD);
 }
 
 

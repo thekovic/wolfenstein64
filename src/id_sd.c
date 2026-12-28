@@ -687,13 +687,17 @@ void SDL_IMFMusicPlayer(void *ctx, samplebuffer_t *sbuf, int wpos, int len, bool
         {
             if(numreadysamples<sampleslen)
             {
+                PERFOV_BEGIN(POV_OPL);
                 YM3812UpdateOne(oplChip, stream16, numreadysamples);
+                PERFOV_END(POV_OPL);
                 stream16 += numreadysamples;
                 sampleslen -= numreadysamples;
             }
             else
             {
+                PERFOV_BEGIN(POV_OPL);
                 YM3812UpdateOne(oplChip, stream16, sampleslen);
+                PERFOV_END(POV_OPL);
                 numreadysamples -= sampleslen;
                 return;
             }
@@ -752,9 +756,11 @@ void SDL_IMFMusicPlayer(void *ctx, samplebuffer_t *sbuf, int wpos, int len, bool
 
 void SD_Poll(void)
 {
+    PERFOV_BEGIN(POV_AUDIO);
     mixer_try_play();
     for (int i = 0; i < N_CHANNELS; i++)
         channelSoundPos[i].valid = mixer_ch_playing(i);
+    PERFOV_END(POV_AUDIO);
 }
 
 ///////////////////////////////////////////////////////////////////////////

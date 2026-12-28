@@ -366,7 +366,7 @@ void ShapeTest (void)
         VW_UpdateScreen();
 
         IN_Ack ();
-        joypad_buttons_t button = joypad_get_buttons(JOYPAD_PORT_1);
+        joypad_buttons_t button = IN_Buttons();
 
         if (button.d_left)
             if (i)
@@ -1103,8 +1103,8 @@ void ViewMap (void)
         // let user pan around
         //
         PollControls ();
-        buttons = joypad_get_buttons_pressed(JOYPAD_PORT_1);
-        dir = joypad_get_direction(JOYPAD_PORT_1, JOYPAD_2D_LH);
+        buttons = IN_ButtonsPressed();
+        dir = IN_Direction();
 
         if (is_left(dir) && maporgx > 0)
             maporgx--;

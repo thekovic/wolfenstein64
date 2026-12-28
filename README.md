@@ -64,6 +64,18 @@ make GAME=speardemo
 | Control Stick | Move/Turn |
 | C-Left/C-Right | Strafe |
 | C-Up/C-Down | Switch Weapons |
+| D-Pad Up + Right (diagonal press) | Show/hide performance overlay |
+| D-Pad Left/Right (overlay visible) | Previous/next performance page instead of turning |
+
+The overlay starts hidden and works in menus as well as in play. TIME shows
+mean/min/max over 32 presentations, not the display refresh rate. Menus
+only present on redraws, so their frame intervals include time between
+redraws. CPU time is estimated by subtracting framebuffer and RDP waits and
+tic idle. HUD work can occur inside game logic, and OPL time is part of
+audio mix time. The RDP counters cover the time between completed frames
+(ares only emulates the clock counter). The footer measures drawing and
+submitting the overlay, not its sampling work or the RDP's execution time.
+MEMORY's low-water mark samples the heap once per presentation while shown.
 
 ## See Also
 
